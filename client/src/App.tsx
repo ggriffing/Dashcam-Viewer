@@ -11,16 +11,15 @@ import NotFound from "@/pages/not-found";
 import AuthPage from "@/pages/AuthPage";
 import { AuthProvider, useAuth } from "@/lib/auth";
 
-const clerkPubKey = publishableKeyFromHost(
-  window.location.hostname,
-  import.meta.env.VITE_CLERK_PUBLISHABLE_KEY,
-);
+// Without an explicit key, publishableKeyFromHost("localhost") invents one for
+// clerk.localhost, and the browser then tries to load Clerk from a host that
+// is not running. Only enable Clerk when the env key is set.
+const configuredClerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
+const clerkPubKey = configuredClerkKey
+  ? publishableKeyFromHost(window.location.hostname, configuredClerkKey)
+  : "";
 const clerkProxyUrl = import.meta.env.VITE_CLERK_PROXY_URL;
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
-
-if (!clerkPubKey) {
-  throw new Error("Missing VITE_CLERK_PUBLISHABLE_KEY");
-}
 
 const clerkAppearance = {
   theme: shadcn,
@@ -169,10 +168,23 @@ function ClerkProviderWithRoutes() {
   );
 }
 
+function LocalViewer() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <AuthProvider>
+          <Toaster />
+          <DashcamViewer />
+        </AuthProvider>
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
 function App() {
   return (
     <WouterRouter base={basePath}>
-      <ClerkProviderWithRoutes />
+      {clerkPubKey ? <ClerkProviderWithRoutes /> : <LocalViewer />}
     </WouterRouter>
   );
 }

@@ -24,7 +24,26 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const authQueryKey = ["/api/auth/me"];
 
+const localAuth: AuthContextValue = {
+  user: null,
+  isLoading: false,
+  signIn: async () => {
+    throw new Error("Sign-in needs VITE_CLERK_PUBLISHABLE_KEY.");
+  },
+  signUp: async () => {
+    throw new Error("Sign-up needs VITE_CLERK_PUBLISHABLE_KEY.");
+  },
+  signOut: async () => {},
+};
+
 export function AuthProvider({ children }: { children: ReactNode }) {
+  if (!import.meta.env.VITE_CLERK_PUBLISHABLE_KEY) {
+    return <AuthContext.Provider value={localAuth}>{children}</AuthContext.Provider>;
+  }
+  return <ClerkAuthProvider>{children}</ClerkAuthProvider>;
+}
+
+function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const { isLoaded: isClerkLoaded, isSignedIn } = useClerkAuth();
   const { user: clerkUser } = useUser();
   const { signOut: clerkSignOut } = useClerk();
