@@ -3,3 +3,4 @@
 - [Sign-out during session-store outages](signout-session-outages.md) — browser logout must proceed even when the local session database is temporarily unreachable.
 - [Tesla encrypted clips](tesla-encrypted-clips.md) — use temporary Tesla Viewer authorization and local raw AES-CBC decryption; never retain footage, keys, or passwords.
 - [Production server paths](production-server-paths.md) — avoid import.meta directory globals in server startup; the production bundle uses CommonJS.
+- [Clerk custom social entry](clerk-custom-social-entry.md) — this SDK's sign-in surfaces differ; initialize an attempt before using its available-provider list.

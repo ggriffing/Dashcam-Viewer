@@ -109,7 +109,7 @@ function Home() {
       </div>
     );
   }
-  return user ? <Redirect to="/viewer" /> : <AuthPage />;
+  return user ? <Redirect to="/viewer" /> : <AuthPage basePath={basePath} />;
 }
 
 function AppRoutes() {
