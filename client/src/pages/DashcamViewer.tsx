@@ -6,7 +6,8 @@ import { MapView, type LatLng } from "@/components/MapView";
 import { TeslaDriveBrowser } from "@/components/TeslaDriveBrowser";
 import { VideoExportDialog } from "@/components/VideoExportDialog";
 import { Button } from "@/components/ui/button";
-import { X } from "lucide-react";
+import { LogOut, UserRound, X } from "lucide-react";
+import { useAuth } from "@/lib/auth";
 import type { CameraAngle, VideoFrame, VideoConfig, SeiMetadataRaw, FieldInfo } from "@/lib/dashcam/types";
 import { detectCameraFromFilename, isPlayableDashcamMp4 } from "@/lib/dashcam/teslaDriveTraversal";
 import { catchUpFrameIndex, frameDurationMs, timeMsAtFrame, totalDurationMs } from "@/lib/dashcam/timeline";
@@ -15,6 +16,11 @@ import {
   formatCameraLoadError,
   isTeslaEncryptedClip,
 } from "@/lib/dashcam/encryptedClip";
+import {
+  decryptTeslaEncryptedClip,
+  inspectTeslaEncryptedClip,
+  requestTeslaDecryptionKeys,
+} from "@/lib/dashcam/teslaEncryptedClip";
 
 interface CameraData {
   angle: CameraAngle;
@@ -29,6 +35,7 @@ function detectCameraAngle(filename: string): CameraAngle | null {
 }
 
 export default function DashcamViewer() {
+  const { user, signOut } = useAuth();
   const [cameras, setCameras] = useState<CameraData[]>([
     { angle: 'front', file: null, frames: [], config: null, isActive: false },
     { angle: 'left', file: null, frames: [], config: null, isActive: false },
@@ -215,6 +222,35 @@ export default function DashcamViewer() {
       }
     }
   }, [seiType]);
+
+  const handleEncryptedFilesSelected = useCallback(async (
+    encryptedFiles: File[],
+    authorization: string,
+  ) => {
+    if (!authorization.trim()) {
+      throw new Error("Paste a current Tesla Dashcam Viewer authorization to decrypt clips.");
+    }
+
+    const metadata = await Promise.all(encryptedFiles.map(inspectTeslaEncryptedClip));
+    const results = await requestTeslaDecryptionKeys(authorization, metadata);
+    const missingKey = metadata.find((clip) => {
+      const result = results.get(clip.id);
+      return !result?.key;
+    });
+    if (missingKey) {
+      const result = results.get(missingKey.id);
+      throw new Error(
+        result?.error
+          ? `Tesla could not authorize ${missingKey.id}: ${result.error}`
+          : "Tesla did not return a decryption key for one or more selected clips.",
+      );
+    }
+
+    const decryptedFiles = await Promise.all(metadata.map((clip, index) =>
+      decryptTeslaEncryptedClip(encryptedFiles[index], clip, results.get(clip.id)!.key!),
+    ));
+    await handleFilesSelected(decryptedFiles);
+  }, [handleFilesSelected]);
 
   const getCurrentDuration = useCallback(() => {
     if (totalFrames === 0) return 0;
@@ -439,8 +475,31 @@ export default function DashcamViewer() {
     setExportDialogOpen(true);
   }, [handlePause]);
 
+  const activeCameraCount = cameras.filter((camera) => camera.isActive).length;
+  const isSingleFrontCamera = activeCameraCount === 1
+    && cameras.some((camera) => camera.angle === "front" && camera.isActive);
+  const videoViewportClass = isSingleFrontCamera
+    ? "flex-1 min-h-0 overflow-y-auto"
+    : "flex-none";
+  const mapViewportClass = isSingleFrontCamera
+    ? "h-52 shrink-0 sm:h-64"
+    : "min-h-52 flex-1";
+
   return (
-    <div className="h-screen flex flex-col bg-[#181818] overflow-hidden">
+    <div className="relative h-screen flex flex-col bg-[#181818] overflow-hidden">
+      <div className="absolute right-3 top-3 z-50 flex items-center gap-2 rounded-full border border-white/10 bg-black/70 px-3 py-1.5 text-xs text-white/75 shadow-lg backdrop-blur">
+        <UserRound className="h-3.5 w-3.5 text-[#e82127]" />
+        <span className="max-w-28 truncate">{user?.username}</span>
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          className="ml-1 rounded-full p-1 text-white/50 transition hover:bg-white/10 hover:text-white"
+          aria-label="Sign out"
+          title="Sign out"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+        </button>
+      </div>
       <main className="flex-1 min-h-0 flex flex-col">
         {/* TeslaDriveBrowser is kept mounted (but hidden) while videos are playing
             so that driveData, expanded categories, and checked cameras survive
@@ -448,31 +507,32 @@ export default function DashcamViewer() {
         <div className={!hasVideos ? "flex-1 p-4 min-h-0 overflow-y-auto" : "hidden"}>
           <TeslaDriveBrowser
             onFilesSelected={handleFilesSelected}
+            onDecryptEncryptedFiles={handleEncryptedFilesSelected}
             isLoading={isLoading}
           />
         </div>
 
         {hasVideos && (
           <>
-            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
-              <VideoGrid
-                key={videoLoadKey}
-                ref={videoGridRef}
-                cameras={cameras}
-                currentFrame={currentFrame}
-                frontMetadata={currentMetadata}
-                isPlaying={isPlaying}
-              />
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className={videoViewportClass}>
+                <VideoGrid
+                  key={videoLoadKey}
+                  ref={videoGridRef}
+                  cameras={cameras}
+                  currentFrame={currentFrame}
+                  frontMetadata={currentMetadata}
+                  isPlaying={isPlaying}
+                />
+              </div>
 
-              {gpsPath.some((p) => p.lat !== 0 || p.lng !== 0) && (
-                <div className="flex-1 min-h-0 overflow-hidden" style={{ minHeight: 120 }}>
-                  <MapView
-                    key={mapKey}
-                    path={gpsPath}
-                    currentIndex={currentFrame}
-                  />
-                </div>
-              )}
+              <div className={`${mapViewportClass} overflow-hidden`}>
+                <MapView
+                  key={mapKey}
+                  path={gpsPath}
+                  currentIndex={currentFrame}
+                />
+              </div>
             </div>
 
             <PlaybackControls
