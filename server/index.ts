@@ -11,6 +11,9 @@ import { CLERK_PROXY_PATH, clerkProxyMiddleware } from "./middlewares/clerkProxy
 loadProjectEnv(path.resolve(process.cwd(), ".env"));
 
 const app = express();
+// The deployment sits behind one trusted Replit proxy. Do not trust arbitrary
+// client-supplied X-Forwarded-For hops when applying origin-based map quotas.
+app.set("trust proxy", 1);
 const httpServer = createServer(app);
 
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
