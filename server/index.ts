@@ -6,11 +6,14 @@ import { createServer } from "http";
 import { reportListenError } from "./portInUse";
 import { formatMapsEnvMessage, loadProjectEnv } from "./devMessages";
 import { log } from "./log";
+import { CLERK_PROXY_PATH, clerkProxyMiddleware } from "./middlewares/clerkProxyMiddleware";
 
 loadProjectEnv(path.resolve(process.cwd(), ".env"));
 
 const app = express();
 const httpServer = createServer(app);
+
+app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 
 declare module "http" {
   interface IncomingMessage {
