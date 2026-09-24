@@ -7,7 +7,7 @@ import { reportListenError } from "./portInUse";
 import { formatMapsEnvMessage, loadProjectEnv } from "./devMessages";
 import { log } from "./log";
 
-loadProjectEnv(path.resolve(import.meta.dirname, "..", ".env"));
+loadProjectEnv(path.resolve(process.cwd(), ".env"));
 
 const app = express();
 const httpServer = createServer(app);
