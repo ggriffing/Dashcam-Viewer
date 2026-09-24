@@ -9,6 +9,12 @@ import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
 import type { CameraAngle, VideoFrame, VideoConfig, SeiMetadataRaw, FieldInfo } from "@/lib/dashcam/types";
 import { detectCameraFromFilename, isPlayableDashcamMp4 } from "@/lib/dashcam/teslaDriveTraversal";
+import { catchUpFrameIndex, frameDurationMs, timeMsAtFrame, totalDurationMs } from "@/lib/dashcam/timeline";
+import {
+  TESLA_ENCRYPTED_HEADER_BYTES,
+  formatCameraLoadError,
+  isTeslaEncryptedClip,
+} from "@/lib/dashcam/encryptedClip";
 
 interface CameraData {
   angle: CameraAngle;
@@ -109,6 +115,8 @@ export default function DashcamViewer() {
       let maxFrames = 0;
       let primaryFile: File | null = null;
       let primaryFrames: VideoFrame[] = [];
+      const encrypted: string[] = [];
+      const unreadable: string[] = [];
 
       for (const file of files) {
         if (!isPlayableDashcamMp4(file.name)) continue;
@@ -119,6 +127,15 @@ export default function DashcamViewer() {
         if (cameraIndex === -1) continue;
 
         try {
+          const head = new Uint8Array(
+            await file.slice(0, TESLA_ENCRYPTED_HEADER_BYTES).arrayBuffer(),
+          );
+          if (myId !== loadIdRef.current) return;
+          if (isTeslaEncryptedClip(head)) {
+            encrypted.push(file.name);
+            continue;
+          }
+
           const buffer = await file.arrayBuffer();
 
           // Discard work from a previous (now stale) load attempt.
@@ -147,6 +164,7 @@ export default function DashcamViewer() {
           }
         } catch (err) {
           console.error(`Failed to load ${file.name}:`, err);
+          unreadable.push(file.name);
         }
       }
 
@@ -154,7 +172,9 @@ export default function DashcamViewer() {
       if (myId !== loadIdRef.current) return;
 
       const hasAnyVideo = newCameras.some(c => c.isActive);
-      const skipped = files.filter((f) => !detectCameraAngle(f.name)).map((f) => f.name);
+      const unrecognized = files
+        .filter((f) => isPlayableDashcamMp4(f.name) && !detectCameraAngle(f.name))
+        .map((f) => f.name);
 
       setCameras(newCameras);
       setHasVideos(hasAnyVideo);
@@ -162,11 +182,7 @@ export default function DashcamViewer() {
       setPrimaryFilename(primaryFile?.name || "");
 
       if (!hasAnyVideo) {
-        const names = files.map((f) => f.name).join(", ");
-        const extra = skipped.length > 0
-          ? ` Unrecognized filenames: ${skipped.join(", ")}.`
-          : "";
-        throw new Error(`Could not load camera video from: ${names}.${extra}`);
+        throw new Error(formatCameraLoadError({ encrypted, unreadable, unrecognized }));
       }
 
       if (hasAnyVideo && primaryFrames.length > 0) {
@@ -202,18 +218,12 @@ export default function DashcamViewer() {
 
   const getCurrentDuration = useCallback(() => {
     if (totalFrames === 0) return 0;
-    const avgDuration = frameDurationsRef.current.length > 0
-      ? frameDurationsRef.current.reduce((a, b) => a + b, 0) / frameDurationsRef.current.length
-      : 33.33;
-    return (totalFrames * avgDuration) / 1000;
+    return totalDurationMs(frameDurationsRef.current, totalFrames) / 1000;
   }, [totalFrames]);
 
   const getCurrentTime = useCallback(() => {
     if (totalFrames === 0) return 0;
-    const avgDuration = frameDurationsRef.current.length > 0
-      ? frameDurationsRef.current.reduce((a, b) => a + b, 0) / frameDurationsRef.current.length
-      : 33.33;
-    return (currentFrame * avgDuration) / 1000;
+    return timeMsAtFrame(currentFrame, frameDurationsRef.current) / 1000;
   }, [currentFrame, totalFrames]);
 
   const updateMetadata = useCallback((frameIndex: number) => {
@@ -285,39 +295,57 @@ export default function DashcamViewer() {
     }
   };
 
-  // Playback scheduler (setTimeout chain driven by per-frame durations).
-  // This is intentionally simple; the heavy stabilization work is in VideoPlayer
-  // (decoder reuse). Future improvement: time-based scheduler using performance.now().
+  // Playback clock. Media time follows performance.now() so a slow decode
+  // does not insert an extra pause, and a late tick skips ahead to the frame
+  // that should already be on screen.
   //
-  // Phase 2: The effect now captures a generation token so that late-firing
+  // Phase 2: The effect captures a generation token so that late-firing
   // timers from previous play sessions are harmless.
   useEffect(() => {
     if (!isPlaying || isScrubbing || totalFrames === 0) return;
 
     const myGen = playbackGenRef.current;
+    const durations = frameDurationsRef.current;
+    let index = currentFrameRef.current;
+    let startMs = timeMsAtFrame(index, durations);
+    let wallOrigin = performance.now();
+    let mediaOrigin = startMs;
 
-    const playNextFrame = () => {
-      // Phase 2 guard: if we've paused, sought, or started a new play session,
-      // ignore this late timer callback.
-      if (!isPlaying || playbackGenRef.current !== myGen) return;
-
-      const prevFrame = currentFrameRef.current;
-      let next = prevFrame + 1;
-      if (next >= totalFrames) {
-        next = Math.max(0, firstKeyframeRef.current);
-      }
-
-      currentFrameRef.current = next;
-      setCurrentFrame(next);
-      updateMetadata(next);
-      videoGridRef.current?.renderAllFrames(next);
-
-      const duration = frameDurationsRef.current[next] || 33.33;
-      playTimerRef.current = window.setTimeout(playNextFrame, duration);
+    const showFrame = (frame: number) => {
+      currentFrameRef.current = frame;
+      setCurrentFrame(frame);
+      updateMetadata(frame);
+      void videoGridRef.current?.renderAllFrames(frame);
     };
 
-    const duration = frameDurationsRef.current[currentFrameRef.current] || 33.33;
-    playTimerRef.current = window.setTimeout(playNextFrame, duration);
+    const tick = () => {
+      if (!isPlaying || playbackGenRef.current !== myGen) return;
+
+      const mediaNow = mediaOrigin + (performance.now() - wallOrigin);
+      const caught = catchUpFrameIndex(mediaNow, durations, totalFrames, index, startMs);
+      if (caught.index !== index) {
+        index = caught.index;
+        startMs = caught.startMs;
+        showFrame(index);
+      }
+
+      const frameEnd = startMs + frameDurationMs(index, durations);
+      if (index >= totalFrames - 1 && mediaNow >= frameEnd) {
+        index = Math.max(0, firstKeyframeRef.current);
+        startMs = timeMsAtFrame(index, durations);
+        wallOrigin = performance.now();
+        mediaOrigin = startMs;
+        showFrame(index);
+        playTimerRef.current = window.setTimeout(tick, frameDurationMs(index, durations));
+        return;
+      }
+
+      const remaining = frameEnd - (mediaOrigin + (performance.now() - wallOrigin));
+      playTimerRef.current = window.setTimeout(tick, Math.max(4, Math.min(40, remaining)));
+    };
+
+    const remaining = frameDurationMs(index, durations);
+    playTimerRef.current = window.setTimeout(tick, Math.max(4, remaining));
 
     return stopPlaybackTimer;
   }, [isPlaying, isScrubbing, totalFrames, updateMetadata]);

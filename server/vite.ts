@@ -5,8 +5,20 @@ import viteConfig from "../vite.config";
 import fs from "fs";
 import path from "path";
 import { nanoid } from "nanoid";
+import { formatPostCssFromWarning, isPostCssFromWarning } from "./devMessages";
+import { log } from "./log";
 
 const viteLogger = createLogger();
+let postCssFromWarningLogged = false;
+
+function explainPostCssFromWarning(message: string): boolean {
+  if (!isPostCssFromWarning(message)) return false;
+  if (!postCssFromWarningLogged) {
+    postCssFromWarningLogged = true;
+    log(formatPostCssFromWarning());
+  }
+  return true;
+}
 
 export async function setupVite(server: Server, app: Express) {
   const serverOptions = {
@@ -20,6 +32,14 @@ export async function setupVite(server: Server, app: Express) {
     configFile: false,
     customLogger: {
       ...viteLogger,
+      warn(msg, options) {
+        if (explainPostCssFromWarning(msg)) return;
+        viteLogger.warn(msg, options);
+      },
+      warnOnce(msg, options) {
+        if (explainPostCssFromWarning(msg)) return;
+        viteLogger.warnOnce(msg, options);
+      },
       error: (msg, options) => {
         viteLogger.error(msg, options);
         process.exit(1);

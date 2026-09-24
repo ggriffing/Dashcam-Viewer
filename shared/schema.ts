@@ -70,21 +70,4 @@ export interface TelemetryData {
   blinkerRight: boolean;
   timestamp: string;
   frameNumber: number;
-}
-
-export const users = {
-  id: "",
-  username: "",
-  password: "",
-};
-
-export type InsertUser = {
-  username: string;
-  password: string;
-};
-
-export type User = {
-  id: string;
-  username: string;
-  password: string;
 };

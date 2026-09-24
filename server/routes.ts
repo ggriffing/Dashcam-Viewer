@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { storage } from "./storage";
+import { mapsApiKey } from "./devMessages";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -9,18 +9,18 @@ export async function registerRoutes(
   // Lightweight capability check — tells the client whether the server has a
   // Maps API key configured, so the UI can show or hide the map overlay option.
   app.get("/api/map-available", (_req, res) => {
-    const hasKey = !!(process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_API_KEY);
-    res.json({ available: hasKey });
+    res.json({ available: !!mapsApiKey() });
   });
 
   // Proxy that fetches a Google Maps Static API image server-side so the
   // browser canvas stays origin-clean for WebCodecs VideoFrame creation.
   // Accepts structured map parameters (never a caller-supplied URL).
   app.get("/api/map-proxy", async (req, res) => {
-    const apiKey =
-      process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_API_KEY;
+    const apiKey = mapsApiKey();
     if (!apiKey) {
-      res.status(503).json({ error: "Maps API key not configured on server" });
+      res.status(503).json({
+        error: "Maps API key not configured. Set VITE_GOOGLE_MAPS_API_KEY in .env and restart.",
+      });
       return;
     }
 

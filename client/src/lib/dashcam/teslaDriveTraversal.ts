@@ -240,8 +240,14 @@ const CATEGORY_CONFIG: Array<{ key: string; label: string }> = [
   { key: "SavedClips", label: "Saved Clips" },
   { key: "RecentClips", label: "Recent Clips" },
   { key: "SentryClips", label: "Sentry Clips" },
-  { key: "EncryptedClips", label: "Encrypted Clips" },
 ];
+
+/** Tesla's encrypted container folder. Not shown — this viewer does not decrypt. */
+const ENCRYPTED_CLIPS_DIR = "encryptedclips";
+
+export function pathIncludesEncryptedClips(parts: string[]): boolean {
+  return parts.some((part) => part.toLowerCase() === ENCRYPTED_CLIPS_DIR);
+}
 
 const CATEGORY_BY_LOWER = new Map<string, { key: string; label: string }>(
   CATEGORY_CONFIG.map((c) => [c.key.toLowerCase(), c])
@@ -328,12 +334,20 @@ async function scanFromEvent(
  *  3. A clip-category folder (SavedClips / RecentClips / SentryClips)
  *  4. An individual event folder (timestamp pattern YYYY-MM-DD_HH-MM-SS)
  *
+ * EncryptedClips is ignored. Those files stay encrypted and are not playable here.
+ *
  * Throws if none of these cases match (i.e. no TeslaCam content found).
  */
 export async function scanTeslaDrive(
   dirHandle: FileSystemDirectoryHandle
 ): Promise<TeslaDriveData> {
   const lowerName = dirHandle.name.toLowerCase();
+
+  if (lowerName === ENCRYPTED_CLIPS_DIR) {
+    throw new Error(
+      "Encrypted Clips are not shown. This viewer does not decrypt them. Select the TeslaCam folder to play Recent, Saved, and Sentry clips.",
+    );
+  }
 
   // Case 2: TeslaCam folder itself
   if (lowerName === "teslacam") {
@@ -485,9 +499,14 @@ export function parseFolderFiles(files: File[]): TeslaDriveData {
 
   type RawEntry = { category: string; event: string; file: File };
   const rawEntries: RawEntry[] = [];
+  let skippedEncrypted = false;
 
   for (const file of mp4Files) {
     const parts = file.webkitRelativePath.split("/");
+    if (pathIncludesEncryptedClips(parts)) {
+      skippedEncrypted = true;
+      continue;
+    }
 
     // Search for a known TeslaCam anchor in the path segments
     let catIdx = -1;
@@ -563,7 +582,9 @@ export function parseFolderFiles(files: File[]): TeslaDriveData {
 
   if (rawEntries.length === 0) {
     throw new Error(
-      "No TeslaCam footage found in the selected folder. Please select your Tesla flash drive, the TeslaCam folder, or a clip category folder (SavedClips, RecentClips, SentryClips)."
+      skippedEncrypted
+        ? "Encrypted Clips are not shown. This viewer does not decrypt them. Select the TeslaCam folder to play Recent, Saved, and Sentry clips."
+        : "No TeslaCam footage found in the selected folder. Please select your Tesla flash drive, the TeslaCam folder, or a clip category folder (SavedClips, RecentClips, SentryClips).",
     );
   }
 
@@ -596,7 +617,7 @@ export function parseFolderFiles(files: File[]): TeslaDriveData {
   }
 
   // Assemble CategoryData[] in standard order
-  const CATEGORY_ORDER_KEYS = ["savedclips", "recentclips", "sentryclips", "encryptedclips"];
+  const CATEGORY_ORDER_KEYS = ["savedclips", "recentclips", "sentryclips"];
   const sortedCatKeys = Array.from(categoryMap.keys()).sort((a, b) => {
     const ai = CATEGORY_ORDER_KEYS.indexOf(a.toLowerCase());
     const bi = CATEGORY_ORDER_KEYS.indexOf(b.toLowerCase());

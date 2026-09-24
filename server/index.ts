@@ -1,7 +1,13 @@
 import express, { type Request, Response, NextFunction } from "express";
+import path from "node:path";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import { reportListenError } from "./portInUse";
+import { formatMapsEnvMessage, loadProjectEnv } from "./devMessages";
+import { log } from "./log";
+
+loadProjectEnv(path.resolve(import.meta.dirname, "..", ".env"));
 
 const app = express();
 const httpServer = createServer(app);
@@ -21,17 +27,6 @@ app.use(
 );
 
 app.use(express.urlencoded({ extended: false }));
-
-export function log(message: string, source = "express") {
-  const formattedTime = new Date().toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: true,
-  });
-
-  console.log(`${formattedTime} [${source}] ${message}`);
-}
 
 app.use((req, res, next) => {
   const start = Date.now();
@@ -89,14 +84,23 @@ app.use((req, res, next) => {
   // Other ports are firewalled. Default to 5000 if not specified.
   // this serves both the API and the client.
   // It is the only port that is not firewalled.
+  const host = "0.0.0.0";
   const port = parseInt(process.env.PORT || "5000", 10);
+  // Registered before listen so EADDRINUSE is a message, not an unhandled error.
+  httpServer.on("error", (err: NodeJS.ErrnoException) => {
+    void reportListenError(err, { port, host }).finally(() => {
+      process.exit(1);
+    });
+  });
   httpServer.listen(
     {
       port,
-      host: "0.0.0.0",
+      host,
     },
     () => {
       log(`serving on port ${port}`);
+      const mapsMessage = formatMapsEnvMessage();
+      if (mapsMessage) log(mapsMessage);
     },
   );
 })();

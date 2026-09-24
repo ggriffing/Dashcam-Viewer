@@ -825,7 +825,7 @@ function EventRow({
             )}
           </div>
           {loadError && (
-            <p className="text-red-400 text-xs flex items-start gap-1.5" data-testid="text-load-error">
+            <p className="text-red-400 text-sm leading-snug flex items-start gap-1.5" data-testid="text-load-error">
               <AlertCircle className="w-3 h-3 flex-shrink-0 mt-0.5" />
               {loadError}
             </p>

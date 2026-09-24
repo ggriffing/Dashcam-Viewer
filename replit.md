@@ -69,10 +69,7 @@ Preferred communication style: Simple, everyday language.
 
 ## External Dependencies
 
-### Database
-- **PostgreSQL**: Configured via Drizzle ORM with drizzle-kit for schema management
-- **Schema Location**: `shared/schema.ts` using Zod for validation
-- **Connection**: DATABASE_URL environment variable required
+The viewer does not use a database. Clips stay in the browser, and the server only checks for a Maps API key and proxies static map images.
 
 ### Third-Party Libraries (Client-Side)
 - **protobuf.js**: Protocol Buffer parsing for Tesla SEI metadata format

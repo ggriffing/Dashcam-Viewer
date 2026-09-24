@@ -1,10 +1,11 @@
 import { useEffect, useRef, forwardRef, useImperativeHandle, useCallback } from "react";
-import type { CameraAngle, VideoFrame, VideoConfig, DashcamMP4, SeiMetadataRaw } from "@/lib/dashcam/types";
+import type { CameraAngle, VideoFrame as DashcamVideoFrame, VideoConfig, SeiMetadataRaw } from "@/lib/dashcam/types";
+import { buildFrameStartUs, forwardDecodeStart, frameIndexAtTimestampUs } from "@/lib/dashcam/timeline";
 import { FrontCameraOverlay } from "./FrontCameraOverlay";
 
 interface VideoPlayerProps {
   angle: CameraAngle;
-  frames: VideoFrame[];
+  frames: DashcamVideoFrame[];
   config: VideoConfig | null;
   currentFrame: number;
   isActive: boolean;
@@ -45,6 +46,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     // Used to drop late-arriving outputs from previous decode requests
     // (prevents jitter / jumping backward after the "latest wins" painting change).
     const lastPaintedFrameRef = useRef<number>(-1);
+    const frameStartUsRef = useRef<number[]>([]);
 
     const destroyDecoder = useCallback(() => {
       if (decoderRef.current) {
@@ -63,7 +65,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
 
     const handleDecoderOutput = useCallback((videoFrame: VideoFrame) => {
       try {
-        const logicalIndex = Math.round(videoFrame.timestamp / 33333);
+        const logicalIndex = frameIndexAtTimestampUs(videoFrame.timestamp, frameStartUsRef.current);
         const target = targetFrameRef.current;
         // Only paint the requested frame (or one behind, for decoder delay).
         // Never redraw the same index — a later empty EOS output with the same
@@ -119,36 +121,34 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         return;
       }
 
-      // Already showing this frame from the current GOP — skip a full re-decode.
-      if (
-        decoderRef.current != null &&
-        decoderRef.current.state === "configured" &&
-        decoderLastKeyframeRef.current === keyIdx &&
-        decoderLastFrameRef.current === frameIndex
-      ) {
+      const decoderReady =
+        decoderRef.current != null && decoderRef.current.state === "configured";
+
+      // Already showing this frame — skip a full re-decode.
+      if (decoderReady && decoderLastFrameRef.current === frameIndex) {
         return;
       }
 
       decodingRef.current = true;
 
       try {
-        // Keep one VideoDecoder alive per camera for the lifetime of the clip.
-        // Recreate only when we must (new GOP, backward seek, new clip, or error).
-        // On reuse, feed only frames after the last decoded index — not the whole GOP.
-        // Never flush() between frames: on VideoToolbox (macOS) flush is treated as
-        // end-of-stream, so the next delta is garbage or forces a GOP replay.
-        const canReuse =
-          decoderRef.current != null &&
-          decoderRef.current.state === "configured" &&
-          decoderLastKeyframeRef.current === keyIdx &&
-          decoderLastFrameRef.current >= keyIdx &&
-          decoderLastFrameRef.current < frameIndex;
+        // Keep one VideoDecoder alive while playback moves forward, including
+        // across the keyframe Tesla writes about every 500ms. Recreating and
+        // flush() at that boundary is what made playback hitch: on VideoToolbox
+        // flush ends the stream, so the next frame had to reopen the decoder.
+        // Reopen only for a cold start, a backward seek, or a long jump.
+        const reuseFrom = forwardDecodeStart(
+          frameIndex,
+          decoderLastFrameRef.current,
+          decoderReady,
+        );
+        const canReuse = reuseFrom !== null;
 
         if (!canReuse) {
           destroyDecoder();
         }
 
-        const startIdx = canReuse ? decoderLastFrameRef.current + 1 : keyIdx;
+        const startIdx = canReuse ? reuseFrom : keyIdx;
 
         if (!canReuse) {
           decoderRef.current = new VideoDecoder({
@@ -182,7 +182,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
 
           const chunk = new EncodedVideoChunk({
             type: frame.keyframe ? "key" : "delta",
-            timestamp: frame.index * 33333,
+            timestamp: frameStartUsRef.current[i] ?? 0,
             data,
           });
           decoderRef.current!.decode(chunk);
@@ -191,23 +191,25 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         decoderLastKeyframeRef.current = keyIdx;
         decoderLastFrameRef.current = frameIndex;
 
-        // VideoToolbox often will not emit the first picture until flush().
-        // Wait one frame for async output; if this feed produced nothing, flush
-        // to drain, then close the decoder (flush is EOS — do not feed P-frames
-        // into it). The canvas keeps the pixels.
-        await new Promise<void>((resolve) => {
-          requestAnimationFrame(() => resolve());
-        });
-        if (
-          decoderRef.current?.state === "configured" &&
-          lastPaintedFrameRef.current < startIdx
-        ) {
-          try {
-            await decoderRef.current.flush();
-          } catch {
-            // aborted if the decoder was closed
+        // A warm decoder emits the next picture on its own. Waiting here, and
+        // flushing when that wait loses the race, stalls the picture once per
+        // keyframe. Flush only a decoder that has not painted yet: VideoToolbox
+        // often holds the first picture until flush, and flush ends the stream.
+        if (!canReuse) {
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => resolve());
+          });
+          if (
+            decoderRef.current?.state === "configured" &&
+            lastPaintedFrameRef.current < startIdx
+          ) {
+            try {
+              await decoderRef.current.flush();
+            } catch {
+              // aborted if the decoder was closed
+            }
+            destroyDecoder();
           }
-          destroyDecoder();
         }
       } catch (err: any) {
         if (!err.message?.includes("Aborted")) {
@@ -244,6 +246,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     // canvas.width clears the bitmap, which is what made the first frame flash
     // then disappear when it ran after a successful paint.
     useEffect(() => {
+      frameStartUsRef.current = buildFrameStartUs(config?.durations ?? [], frames.length);
       if (config && canvasRef.current) {
         canvasRef.current.width = config.width;
         canvasRef.current.height = config.height;

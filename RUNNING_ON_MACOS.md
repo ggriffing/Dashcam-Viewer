@@ -11,10 +11,6 @@ This guide explains how to set up and run the Tesla Dashcam Viewer web applicati
 2. **IntelliJ IDEA** (Ultimate or Community Edition)
    - Download from [jetbrains.com](https://www.jetbrains.com/idea/download/)
 
-3. **PostgreSQL** (optional, for database features)
-   - Install via Homebrew: `brew install postgresql@15`
-   - Start the service: `brew services start postgresql@15`
-
 ## Setup Instructions
 
 ### 1. Clone or Download the Project
@@ -42,23 +38,7 @@ Open the Terminal within IntelliJ (View → Tool Windows → Terminal) and run:
 npm install
 ```
 
-### 4. Create PostGres database
-
-Create a new PostgreSQL database for the project:
-
-```bash
-createdb dashcam
-```
-
-### 5. Create session secret which should go in .env
-
-To generate a secure `SESSION_SECRET` on your Mac, you can run this command in your terminal:
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-### 6. Configure Environment Variables
+### 4. Configure Environment Variables
 
 Create a `.env` file in the project root:
 
@@ -66,16 +46,18 @@ Create a `.env` file in the project root:
 touch .env
 ```
 
-Add the following content (adjust DATABASE_URL if using PostgreSQL):
+The app does not use a database. The file only needs a port and, if you want the map overlay, a Google Maps key:
 
 ```
-DATABASE_URL=postgresql://localhost:5432/dashcam
-SESSION_SECRET=your-secret-key-here
+PORT=8080
+
+# Optional. Without this, the map overlay stays off. Playback still works.
+# VITE_GOOGLE_MAPS_API_KEY=
 ```
 
-If not using a database, the app will still work for video viewing features.
+On startup the server names a missing maps key. That message is separate from the PostCSS `from` warning, which comes from Tailwind while CSS loads and does not mean an environment variable is missing.
 
-### 7. Set Up Run Configuration
+### 5. Set Up Run Configuration
 
 1. Go to **Run → Edit Configurations**
 2. Click the **+** button and select **npm**
@@ -87,7 +69,7 @@ If not using a database, the app will still work for video viewing features.
    - **Package manager:** npm
 4. Click **Apply** and **OK**
 
-### 8. Run the Application
+### 6. Run the Application
 
 1. Select **Dev Server** from the run configuration dropdown
 2. Click the green **Run** button (or press Ctrl+R)
@@ -121,16 +103,19 @@ The video export feature requires WebCodecs API support:
 ## Troubleshooting
 
 ### Port Already in Use
-If port 5000 is busy, modify `server/index.ts` to use a different port.
+`npm run dev` listens on port 5000. On macOS that port is often already taken by AirPlay Receiver (`ControlCenter`). The server names the process and how to continue, instead of printing a stack trace. Turn AirPlay Receiver off under **System Settings → General → AirDrop & Handoff**, or start on another port:
+
+```bash
+PORT=5001 npm run dev
+```
+
+Then open **http://localhost:5001**.
 
 ### Node.js Version Issues
 Ensure you're using Node.js 18 or higher:
 ```bash
 node --version
 ```
-
-### Database Connection Errors
-If you see database errors but don't need database features, the video viewer will still function. The app gracefully handles missing database connections.
 
 ### Video Not Playing
 - Ensure you're using a supported browser (Chrome/Edge/Firefox)

@@ -17,6 +17,7 @@ import { Film, Download } from "lucide-react";
 import type { CameraAngle, VideoFrame as DashcamVideoFrame, VideoConfig, SeiMetadataRaw } from "@/lib/dashcam/types";
 import { fetchStaticMapImage, latLngToMapPixel, type StaticMapInfo } from "@/lib/dashcam/staticMapOverlay";
 import { getDisplayedAccelFraction } from "@/lib/dashcam/telemetry";
+import { frameDurationMs, timeMsAtFrame, timestampUsAtFrame } from "@/lib/dashcam/timeline";
 
 const TESLA_MARKER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 36" width="28" height="36">
   <path d="M14 0C6.268 0 0 6.268 0 14c0 9.333 14 22 14 22S28 23.333 28 14C28 6.268 21.732 0 14 0z" fill="#E82127"/>
@@ -81,9 +82,7 @@ function formatAccelerator(metadata: SeiMetadataRaw | null | undefined): string 
   return `${Math.round(frac * 100)}%`;
 }
 function formatTime(frameIndex: number, durations: number[]): string {
-  let totalMs = 0;
-  for (let i = 0; i < frameIndex && i < durations.length; i++) totalMs += durations[i];
-  const secs = totalMs / 1000;
+  const secs = timeMsAtFrame(frameIndex, durations) / 1000;
   return `${Math.floor(secs / 60)}:${Math.floor(secs % 60).toString().padStart(2, "0")}`;
 }
 
@@ -286,7 +285,11 @@ export function VideoExportDialog({
           const data = frame.keyframe
             ? DashcamMP4Class.concat(sc, frame.sps || config.sps, sc, frame.pps || config.pps, sc, frame.data)
             : DashcamMP4Class.concat(sc, frame.data);
-          decoder.decode(new EncodedVideoChunk({ type: frame.keyframe ? "key" : "delta", timestamp: i * 33333, data }));
+          decoder.decode(new EncodedVideoChunk({
+            type: frame.keyframe ? "key" : "delta",
+            timestamp: timestampUsAtFrame(i, config.durations),
+            data,
+          }));
         }
 
         decoder.flush().then(() => { decoder.close(); resolve(results); })
@@ -445,7 +448,7 @@ export function VideoExportDialog({
           }
         }
 
-        const frameDuration = frameDurations[i] || 33.33;
+        const frameDuration = frameDurationMs(i, frameDurations);
         const videoFrame = new VideoFrame(canvas, { timestamp: timestamp * 1000, duration: frameDuration * 1000 });
         encoder.encode(videoFrame, { keyFrame: i % 30 === 0 });
         videoFrame.close();
