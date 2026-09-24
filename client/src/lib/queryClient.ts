@@ -7,10 +7,6 @@ export class ApiError extends Error {
   }
 }
 
-function notifyUnauthorized() {
-  window.dispatchEvent(new Event("auth:unauthorized"));
-}
-
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     const text = await res.text();
@@ -21,7 +17,6 @@ async function throwIfResNotOk(res: Response) {
     } catch {
       if (text) message = text;
     }
-    if (res.status === 401) notifyUnauthorized();
     throw new ApiError(res.status, message);
   }
 }
@@ -53,11 +48,9 @@ export const getQueryFn: <T>(options: {
     });
 
     if (unauthorizedBehavior === "returnNull" && res.status === 401) {
-      notifyUnauthorized();
       return null;
     }
 
-    if (res.status === 401) notifyUnauthorized();
     await throwIfResNotOk(res);
     return await res.json();
   };
