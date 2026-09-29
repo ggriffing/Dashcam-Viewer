@@ -8,7 +8,8 @@
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
-    "test": "node --import tsx --test test/mapProxy.test.ts test/mapNavigation.test.ts test/teslaEncryptedClip.test.ts test/videoLayout.test.ts test/zoomCallout.test.ts server/devMessages.test.ts server/portInUse.test.ts"
+    "test:browser": "node --import tsx --test test/zoomExport.browser.test.ts",
+    "test": "node --import tsx --test test/mapProxy.test.ts test/mapNavigation.test.ts test/teslaEncryptedClip.test.ts test/videoLayout.test.ts test/zoomCallout.test.ts server/devMessages.test.ts server/portInUse.test.ts && npm run test:browser"
   },
   "dependencies": {
     "@clerk/express": "^2.1.60",
@@ -80,6 +81,7 @@
     "zod-validation-error": "^3.4.0"
   },
   "devDependencies": {
+    "playwright-core": "^1.63.0",
     "@replit/vite-plugin-cartographer": "^0.4.4",
     "@replit/vite-plugin-dev-banner": "^0.1.1",
     "@replit/vite-plugin-runtime-error-modal": "^0.0.3",
