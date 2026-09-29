@@ -8,7 +8,8 @@ import { PlaybackControls } from "@/components/PlaybackControls";
 import { ZoomCalloutControls } from "@/components/ZoomCalloutControls";
 import { VideoExportDialog } from "@/components/VideoExportDialog";
 import type { CameraAngle, VideoFrame, VideoConfig } from "@/lib/dashcam/types";
-import type { ZoomCallout } from "@/lib/dashcam/zoomCallout";
+import { DEFAULT_HOLD_DURATION_MS, type ZoomCallout } from "@/lib/dashcam/zoomCallout";
+import { timeMsAtFrame } from "@/lib/dashcam/timeline";
 import "../index.css";
 
 type Camera = { angle: CameraAngle; file: File; frames: VideoFrame[]; config: VideoConfig; isActive: true };
@@ -57,14 +58,18 @@ function Harness() {
         <>
           <div style={{ width: 480, height: 360 }}>
             <VideoPlayer ref={player} angle="front" frames={front.frames} config={front.config}
-              currentFrame={frame} isActive isPlaying={playing} callout={callout} editingCallout={editing}
-              onCalloutSource={(angle, source) => setCallout({
+              currentFrame={frame} timelineDurations={front.config.durations}
+              isActive isPlaying={playing} callout={callout} editingCallout={editing}
+              onCalloutSource={(angle, source) => setCallout(previous => ({
                 camera: angle, source, inset: { x: 0.77, y: 0.72 },
-                magnification: 3, startFrame: 0, endFrame: total - 1,
-              })}
+                magnification: 3,
+                startTimeMs: previous?.startTimeMs ?? timeMsAtFrame(frame, front.config.durations),
+                holdDurationMs: previous?.holdDurationMs ?? DEFAULT_HOLD_DURATION_MS,
+              }))}
               onCalloutInset={inset => setCallout(c => c && { ...c, inset })} />
           </div>
-          <ZoomCalloutControls callout={callout} editing={editing} currentFrame={frame} totalFrames={total}
+          <ZoomCalloutControls callout={callout} editing={editing} currentFrame={frame}
+            currentTimeMs={timeMsAtFrame(frame, front.config.durations)}
             availableCameras={cameras.map(c => c.angle)} onEditingChange={setEditing} onChange={setCallout} />
           <PlaybackControls isPlaying={playing} currentFrame={frame} totalFrames={total}
             currentTime={frame / 10} duration={total / 10} disabled={false}

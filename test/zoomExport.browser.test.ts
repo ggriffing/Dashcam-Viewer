@@ -50,9 +50,9 @@ test("generated footage: playback, seek, camera layouts, map overlap and opt-out
     for (const angle of ["front", "left", "right", "rear"]) {
       const base = angle === "rear" ? "0xb8842a" : "0x2050a0";
       run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi",
-        "-i", `color=c=${base}:s=${width}x${height}:r=10:d=0.6`,
+        "-i", `color=c=${base}:s=${width}x${height}:r=10:d=1`,
         "-vf", `drawbox=x=${angle === "rear" ? 198 : 82}:y=${angle === "rear" ? 138 : 85}:w=85:h=85:color=0xee18d0:t=fill`,
-        "-frames:v", "6", "-c:v", "libx264", "-preset", "ultrafast",
+        "-frames:v", "10", "-c:v", "libx264", "-preset", "ultrafast",
         "-pix_fmt", "yuv420p", "-g", "1", "-y", path.join(dir, `${angle}.mp4`)]);
     }
     await server.listen();
@@ -82,10 +82,15 @@ test("generated footage: playback, seek, camera layouts, map overlap and opt-out
     assert.ok(bounds);
     await canvas.click({ position: { x: bounds.width * .25, y: bounds.height * .33 } });
     await page.getByTestId("slider-timeline").fill("2");
-    await page.getByRole("button", { name: /Start here/ }).click();
-    await page.getByTestId("slider-timeline").fill("3");
-    await page.getByRole("button", { name: /End here/ }).click();
+    await page.getByRole("button", { name: "Start at playhead" }).click();
+    await page.getByTestId("zoom-callout-duration").fill("0.1");
     await page.getByTestId("slider-timeline").fill("5");
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="zoom-callout-canvas-front"]');
+      const alpha = canvas?.getContext("2d")?.getImageData(370, 259, 1, 1).data[3];
+      return alpha !== undefined && alpha > 20 && alpha < 230;
+    });
+    await page.getByTestId("slider-timeline").fill("8");
     await page.waitForFunction(() => {
       const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="zoom-callout-canvas-front"]');
       const data = canvas?.getContext("2d")?.getImageData(370, 259, 1, 1).data;
@@ -117,7 +122,7 @@ test("generated footage: playback, seek, camera layouts, map overlap and opt-out
       // rear camera occupies that tile; in single/dual the front camera does.
       const x = layout === "single" ? 370 : 850;
       const y = layout === "quad" ? 360 + 259 : 259;
-      for (const n of [1, 2, 3, 4]) {
+      for (const n of [1, 2, 3, 8]) {
         const sample = decodeFrame(mp4, n, w, h)(x, y);
         if (active && (n === 2 || n === 3)) {
           assert.ok(isMagenta(sample), `${layout} frame ${n}: inset should cover map: ${sample}`);
