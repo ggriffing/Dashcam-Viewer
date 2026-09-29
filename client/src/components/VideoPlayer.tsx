@@ -2,6 +2,10 @@ import { useEffect, useRef, forwardRef, useImperativeHandle, useCallback } from 
 import type { CameraAngle, VideoFrame as DashcamVideoFrame, VideoConfig, SeiMetadataRaw } from "@/lib/dashcam/types";
 import { buildFrameStartUs, forwardDecodeStart, frameIndexAtTimestampUs } from "@/lib/dashcam/timeline";
 import { FrontCameraOverlay } from "./FrontCameraOverlay";
+import {
+  drawZoomCalloutAtFrame, insetCenter, insetRadius, pointerToVideo,
+  type Point, type ZoomCallout,
+} from "@/lib/dashcam/zoomCallout";
 
 interface VideoPlayerProps {
   angle: CameraAngle;
@@ -11,6 +15,10 @@ interface VideoPlayerProps {
   isActive: boolean;
   overlayMetadata?: SeiMetadataRaw | null;
   isPlaying?: boolean;
+  callout?: ZoomCallout | null;
+  editingCallout?: boolean;
+  onCalloutSource?: (angle: CameraAngle, point: Point) => void;
+  onCalloutInset?: (point: Point) => void;
 }
 
 export interface VideoPlayerHandle {
@@ -26,8 +34,13 @@ const ANGLE_LABELS: Record<CameraAngle, string> = {
 };
 
 export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
-  function VideoPlayer({ angle, frames, config, currentFrame, isActive, overlayMetadata, isPlaying = false }, ref) {
+  function VideoPlayer({
+    angle, frames, config, currentFrame, isActive, overlayMetadata, isPlaying = false,
+    callout, editingCallout = false, onCalloutSource, onCalloutInset,
+  }, ref) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const zoomCanvasRef = useRef<HTMLCanvasElement>(null);
+    const gestureRef = useRef<"focus" | "inset" | null>(null);
     const decoderRef = useRef<VideoDecoder | null>(null);
     const decodingRef = useRef(false);
     const pendingFrameRef = useRef<number | null>(null);
@@ -46,7 +59,73 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     // Used to drop late-arriving outputs from previous decode requests
     // (prevents jitter / jumping backward after the "latest wins" painting change).
     const lastPaintedFrameRef = useRef<number>(-1);
+    const visibleFrameRef = useRef<number>(-1);
     const frameStartUsRef = useRef<number[]>([]);
+    const redrawRef = useRef<() => void>(() => {});
+
+    const redrawCallout = useCallback(() => {
+      const overlay = zoomCanvasRef.current;
+      const source = canvasRef.current;
+      if (!overlay || !source) return;
+      const ctx = overlay.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      if (callout?.camera === angle && visibleFrameRef.current >= 0 && visibleFrameRef.current < frames.length) {
+        drawZoomCalloutAtFrame(
+          ctx, source, source.width, source.height,
+          { x: 0, y: 0, width: overlay.width, height: overlay.height }, callout,
+          visibleFrameRef.current,
+        );
+      }
+    }, [angle, callout, frames.length]);
+    redrawRef.current = redrawCallout;
+    useEffect(() => { redrawCallout(); }, [redrawCallout, currentFrame]);
+
+    const pointerPosition = (event: React.PointerEvent<HTMLCanvasElement>) => {
+      const canvas = zoomCanvasRef.current;
+      if (!canvas) return null;
+      return pointerToVideo(
+        event.clientX, event.clientY, canvas.getBoundingClientRect(),
+        canvas.width, canvas.height,
+      );
+    };
+
+    const moveInset = (point: Point) => {
+      if (!config) return;
+      const r = insetRadius(config.width, config.height);
+      onCalloutInset?.({
+        x: Math.max(r / config.width, Math.min(1 - r / config.width, point.x)),
+        y: Math.max(r / config.height, Math.min(1 - r / config.height, point.y)),
+      });
+    };
+
+    const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!editingCallout) return;
+      const point = pointerPosition(event);
+      if (!point || !config) return;
+      const center = callout?.camera === angle
+        ? insetCenter(callout.inset, config.width, config.height) : null;
+      const x = point.x * config.width;
+      const y = point.y * config.height;
+      gestureRef.current = center && Math.hypot(x - center.x, y - center.y) <= insetRadius(config.width, config.height)
+        ? "inset" : "focus";
+      event.currentTarget.setPointerCapture(event.pointerId);
+    };
+
+    const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+      if (gestureRef.current !== "inset") return;
+      const point = pointerPosition(event);
+      if (point) moveInset(point);
+    };
+
+    const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+      const mode = gestureRef.current;
+      gestureRef.current = null;
+      const point = pointerPosition(event);
+      if (!point) return;
+      if (mode === "inset") moveInset(point);
+      if (mode === "focus") onCalloutSource?.(angle, point);
+    };
 
     const destroyDecoder = useCallback(() => {
       if (decoderRef.current) {
@@ -80,6 +159,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         ) {
           outputCtx.drawImage(videoFrame, 0, 0, outputCtx.canvas.width, outputCtx.canvas.height);
           lastPaintedFrameRef.current = logicalIndex;
+          visibleFrameRef.current = logicalIndex;
+          redrawRef.current();
         }
       } finally {
         videoFrame.close();
@@ -250,9 +331,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       if (config && canvasRef.current) {
         canvasRef.current.width = config.width;
         canvasRef.current.height = config.height;
+        if (zoomCanvasRef.current) {
+          zoomCanvasRef.current.width = config.width;
+          zoomCanvasRef.current.height = config.height;
+        }
       }
       destroyDecoder();
       lastPaintedFrameRef.current = -1;
+      visibleFrameRef.current = -1;
       pendingFrameRef.current = null;
       if (isActive && frames.length > 0) {
         void renderFrameRef.current(currentFrameRef.current);
@@ -285,6 +371,19 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         </div>
         {angle === "front" && isActive && (
           <FrontCameraOverlay metadata={overlayMetadata ?? null} isPlaying={isPlaying} />
+        )}
+        {isActive && config && (
+          <canvas
+            ref={zoomCanvasRef}
+            className={`absolute inset-0 h-full w-full object-contain ${editingCallout ? "cursor-crosshair" : "pointer-events-none"}`}
+            style={{ zIndex: 20, touchAction: editingCallout ? "none" : undefined }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={() => { gestureRef.current = null; }}
+            aria-label={`Zoom callout selection on ${angle} camera`}
+            data-testid={`zoom-callout-canvas-${angle}`}
+          />
         )}
         {!isActive && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/80">

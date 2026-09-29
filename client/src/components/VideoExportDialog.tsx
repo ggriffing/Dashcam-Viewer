@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useMemo } from "react";
+import { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import {
@@ -18,6 +18,7 @@ import type { CameraAngle, VideoFrame as DashcamVideoFrame, VideoConfig, SeiMeta
 import { fetchStaticMapImage, latLngToMapPixel, type StaticMapInfo } from "@/lib/dashcam/staticMapOverlay";
 import { getDisplayedAccelFraction } from "@/lib/dashcam/telemetry";
 import { frameDurationMs, timeMsAtFrame, timestampUsAtFrame } from "@/lib/dashcam/timeline";
+import { calloutVisible, drawZoomCalloutAtFrame, type ZoomCallout } from "@/lib/dashcam/zoomCallout";
 
 const TESLA_MARKER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 36" width="28" height="36">
   <path d="M14 0C6.268 0 0 6.268 0 14c0 9.333 14 22 14 22S28 23.333 28 14C28 6.268 21.732 0 14 0z" fill="#E82127"/>
@@ -46,6 +47,7 @@ interface VideoExportDialogProps {
   cameras: CameraData[];
   frameDurations: number[];
   primaryFilename: string;
+  callout: ZoomCallout | null;
 }
 
 type LayoutMode = "single" | "dual-horizontal" | "triple-horizontal" | "quad";
@@ -130,15 +132,21 @@ export function VideoExportDialog({
   cameras,
   frameDurations,
   primaryFilename,
+  callout,
 }: VideoExportDialogProps) {
   const [selectedCameras, setSelectedCameras] = useState<Record<CameraAngle, boolean>>({
     front: true, left: false, right: false, rear: false,
   });
   const [includeMap, setIncludeMap] = useState(true);
+  const [includeCallout, setIncludeCallout] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState("");
   const abortRef = useRef(false);
+
+  useEffect(() => {
+    if (open) setIncludeCallout(true);
+  }, [open]);
 
   const frontCamera = cameras.find(c => c.angle === "front" && c.isActive);
   const availableCameras = cameras.filter(c => c.isActive && c.angle !== "front");
@@ -413,6 +421,8 @@ export function VideoExportDialog({
 
         ctx.fillStyle = "#181818";
         ctx.fillRect(0, 0, outputWidth, outputHeight);
+        let calloutFrame: VideoFrame | null = null;
+        let calloutTile: { x: number; y: number; width: number; height: number } | null = null;
 
         for (const camera of selected) {
           const decodedFrame = decodedCameras.get(camera.angle)?.[i];
@@ -432,7 +442,12 @@ export function VideoExportDialog({
               dy = pos.row * scaledSourceHeight;
             }
             ctx.drawImage(decodedFrame, dx, dy, scaledSourceWidth, scaledSourceHeight);
-            decodedFrame.close();
+            if (callout && includeCallout && callout.camera === camera.angle && calloutVisible(callout, i)) {
+              calloutFrame = decodedFrame;
+              calloutTile = { x: dx, y: dy, width: scaledSourceWidth, height: scaledSourceHeight };
+            } else {
+              decodedFrame.close();
+            }
           }
         }
 
@@ -445,6 +460,19 @@ export function VideoExportDialog({
           const lng = metadata?.longitudeDeg;
           if (lat !== undefined && lng !== undefined && (lat !== 0 || lng !== 0)) {
             drawMapOverlay(ctx, staticMapInfo, markerImg, lat, lng, outputWidth, hudY);
+          }
+        }
+
+        // The inset is last, so a bottom-right map never paints over it.
+        // Sample the original decoded frame, not the composited output.
+        if (callout && calloutFrame && calloutTile) {
+          try {
+            drawZoomCalloutAtFrame(
+              ctx, calloutFrame, calloutFrame.displayWidth, calloutFrame.displayHeight,
+              calloutTile, callout, i,
+            );
+          } finally {
+            calloutFrame.close();
           }
         }
 
@@ -489,7 +517,7 @@ export function VideoExportDialog({
   }, [
     frontCamera, getSelectedCameras, getLayoutMode, frameDurations,
     drawTelemetryHUD, decodeAllFrames, primaryFilename, onOpenChange,
-    canShowMapOption, includeMap,
+    canShowMapOption, includeMap, callout, includeCallout,
   ]);
 
   const handleCancel = useCallback(() => {
@@ -551,6 +579,26 @@ export function VideoExportDialog({
               {includeMap && (
                 <p className="mt-1 ml-7 text-xs text-white/40">
                   Animated route mini-map in the bottom-right corner
+                </p>
+              )}
+            </div>
+          )}
+
+          {callout && (
+            <div className="border-t border-[#393C41] pt-3">
+              <div className="flex items-center space-x-3">
+                <Checkbox
+                  id="include-zoom-callout"
+                  checked={includeCallout}
+                  onCheckedChange={(checked) => setIncludeCallout(checked === true)}
+                  disabled={isExporting || !selectedCameras[callout.camera]}
+                  data-testid="checkbox-include-zoom-callout"
+                />
+                <Label htmlFor="include-zoom-callout" className="text-white">Include zoom callout</Label>
+              </div>
+              {!selectedCameras[callout.camera] && (
+                <p className="ml-7 mt-1 text-xs text-amber-300">
+                  Select the {callout.camera} camera to include its zoom callout.
                 </p>
               )}
             </div>

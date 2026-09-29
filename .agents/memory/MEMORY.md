@@ -5,3 +5,4 @@
 - [Production server paths](production-server-paths.md) — avoid import.meta directory globals in server startup; the production bundle uses CommonJS.
 - [Clerk custom social entry](clerk-custom-social-entry.md) — this SDK's sign-in surfaces differ; initialize an attempt before using its available-provider list.
 - [Map abuse quotas](map-abuse-quotas.md) — paid upstream calls need shared account and origin limits; per-process counters do not protect autoscaled deployments.
+- [Video callout compositing](video-callout-compositing.md) — magnify the raw camera frame, then place the inset above export overlays to preserve what users selected.

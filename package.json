@@ -8,7 +8,7 @@
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
-    "test": "node --import tsx --test test/mapProxy.test.ts test/mapNavigation.test.ts test/teslaEncryptedClip.test.ts test/videoLayout.test.ts server/devMessages.test.ts server/portInUse.test.ts"
+    "test": "node --import tsx --test test/mapProxy.test.ts test/mapNavigation.test.ts test/teslaEncryptedClip.test.ts test/videoLayout.test.ts test/zoomCallout.test.ts server/devMessages.test.ts server/portInUse.test.ts"
   },
   "dependencies": {
     "@clerk/express": "^2.1.60",

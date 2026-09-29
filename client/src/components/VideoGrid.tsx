@@ -1,6 +1,7 @@
 import { useRef, useCallback, forwardRef, useImperativeHandle, useEffect, useState } from "react";
 import { VideoPlayer, type VideoPlayerHandle } from "./VideoPlayer";
 import type { CameraAngle, VideoFrame, VideoConfig, SeiMetadataRaw } from "@/lib/dashcam/types";
+import type { Point, ZoomCallout } from "@/lib/dashcam/zoomCallout";
 
 interface CameraData {
   angle: CameraAngle;
@@ -14,6 +15,10 @@ interface VideoGridProps {
   currentFrame: number;
   frontMetadata?: SeiMetadataRaw | null;
   isPlaying?: boolean;
+  callout: ZoomCallout | null;
+  editingCallout: boolean;
+  onCalloutSource: (angle: CameraAngle, point: Point) => void;
+  onCalloutInset: (point: Point) => void;
 }
 
 export interface VideoGridHandle {
@@ -84,12 +89,20 @@ function CameraCell({
   overlayMetadata,
   playerRef,
   isPlaying,
+  callout,
+  editingCallout,
+  onCalloutSource,
+  onCalloutInset,
 }: {
   camera: CameraData;
   currentFrame: number;
   overlayMetadata?: SeiMetadataRaw | null;
   playerRef: (handle: VideoPlayerHandle | null) => void;
   isPlaying?: boolean;
+  callout: ZoomCallout | null;
+  editingCallout: boolean;
+  onCalloutSource: (angle: CameraAngle, point: Point) => void;
+  onCalloutInset: (point: Point) => void;
 }) {
   const ar = camera.config
     ? `${camera.config.width} / ${camera.config.height}`
@@ -112,6 +125,10 @@ function CameraCell({
           isActive={camera.isActive}
           overlayMetadata={overlayMetadata}
           isPlaying={isPlaying}
+          callout={callout}
+          editingCallout={editingCallout}
+          onCalloutSource={onCalloutSource}
+          onCalloutInset={onCalloutInset}
         />
       </div>
     </div>
@@ -119,7 +136,10 @@ function CameraCell({
 }
 
 export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
-  function VideoGrid({ cameras, currentFrame, frontMetadata, isPlaying }, ref) {
+  function VideoGrid({
+    cameras, currentFrame, frontMetadata, isPlaying,
+    callout, editingCallout, onCalloutSource, onCalloutInset,
+  }, ref) {
     const playerRefs = useRef<Map<CameraAngle, VideoPlayerHandle>>(new Map());
     const { ref: viewportRef, size: viewportSize } = useContainerSize();
 
@@ -192,6 +212,10 @@ export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
               overlayMetadata={frontMetadata}
               playerRef={setPlayerRef(frontCamera.angle)}
               isPlaying={isPlaying}
+              callout={callout}
+              editingCallout={editingCallout}
+              onCalloutSource={onCalloutSource}
+              onCalloutInset={onCalloutInset}
             />
           </div>
         </div>
@@ -216,6 +240,10 @@ export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
             overlayMetadata={camera.angle === "front" ? frontMetadata : undefined}
             playerRef={setPlayerRef(camera.angle)}
             isPlaying={isPlaying}
+            callout={callout}
+            editingCallout={editingCallout}
+            onCalloutSource={onCalloutSource}
+            onCalloutInset={onCalloutInset}
           />
         ))}
 
@@ -227,6 +255,10 @@ export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
               camera={rearCamera}
               currentFrame={currentFrame}
               playerRef={setPlayerRef("rear")}
+              callout={callout}
+              editingCallout={editingCallout}
+              onCalloutSource={onCalloutSource}
+              onCalloutInset={onCalloutInset}
             />
             <div />
           </>
@@ -237,6 +269,10 @@ export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
             camera={rearCamera}
             currentFrame={currentFrame}
             playerRef={setPlayerRef("rear")}
+            callout={callout}
+            editingCallout={editingCallout}
+            onCalloutSource={onCalloutSource}
+            onCalloutInset={onCalloutInset}
           />
         )}
       </div>

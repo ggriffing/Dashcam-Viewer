@@ -5,12 +5,14 @@ import { TelemetryHUD } from "@/components/TelemetryHUD";
 import { MapView, type LatLng } from "@/components/MapView";
 import { TeslaDriveBrowser } from "@/components/TeslaDriveBrowser";
 import { VideoExportDialog } from "@/components/VideoExportDialog";
+import { ZoomCalloutControls } from "@/components/ZoomCalloutControls";
 import { Button } from "@/components/ui/button";
 import { LogOut, UserRound, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import type { CameraAngle, VideoFrame, VideoConfig, SeiMetadataRaw, FieldInfo } from "@/lib/dashcam/types";
 import { detectCameraFromFilename, isPlayableDashcamMp4 } from "@/lib/dashcam/teslaDriveTraversal";
 import { catchUpFrameIndex, frameDurationMs, timeMsAtFrame, totalDurationMs } from "@/lib/dashcam/timeline";
+import { DEFAULT_INSET, type Point, type ZoomCallout } from "@/lib/dashcam/zoomCallout";
 import {
   TESLA_ENCRYPTED_HEADER_BYTES,
   formatCameraLoadError,
@@ -56,6 +58,8 @@ export default function DashcamViewer() {
   const [gpsPath, setGpsPath] = useState<LatLng[]>([]);
   const [mapKey, setMapKey] = useState(0);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [callout, setCallout] = useState<ZoomCallout | null>(null);
+  const [editingCallout, setEditingCallout] = useState(false);
 
   const [videoLoadKey, setVideoLoadKey] = useState(0);
 
@@ -110,6 +114,8 @@ export default function DashcamViewer() {
     setIsLoading(true);
     setIsPlaying(false);
     setCurrentFrame(0);
+    setCallout(null);
+    setEditingCallout(false);
 
     try {
       const newCameras: CameraData[] = [
@@ -274,6 +280,7 @@ export default function DashcamViewer() {
 
   const handlePlay = useCallback(() => {
     if (!hasVideos || totalFrames === 0) return;
+    setEditingCallout(false);
 
     // Phase 2: Bump generation so any in-flight timers from the previous
     // play session are ignored by the guard in the playback effect.
@@ -389,6 +396,9 @@ export default function DashcamViewer() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!hasVideos) return;
+      // Let focused buttons and range inputs keep their native keyboard controls.
+      if (e.target instanceof HTMLElement &&
+          e.target.closest('button, input, textarea, select, [contenteditable="true"]')) return;
 
       switch (e.key) {
         case ' ':
@@ -468,7 +478,34 @@ export default function DashcamViewer() {
     setCurrentMetadata(null);
     setPrimaryFilename("");
     setGpsPath([]);
+    setCallout(null);
+    setEditingCallout(false);
   }, [handlePause]);
+
+  const handleCalloutSource = useCallback((angle: CameraAngle, point: Point) => {
+    setCallout(prev => ({
+      camera: angle,
+      source: point,
+      inset: prev?.inset ?? DEFAULT_INSET,
+      magnification: prev?.magnification ?? 2.5,
+      startFrame: prev?.startFrame ?? 0,
+      endFrame: prev?.endFrame ?? Math.max(0, totalFrames - 1),
+    }));
+  }, [totalFrames]);
+
+  const handleCalloutEditing = useCallback((editing: boolean) => {
+    if (editing) handlePause();
+    if (editing && !callout) {
+      const camera = cameras.find(c => c.angle === "front" && c.isActive)
+        ?? cameras.find(c => c.isActive);
+      if (camera) handleCalloutSource(camera.angle, { x: 0.5, y: 0.5 });
+    }
+    setEditingCallout(editing);
+  }, [handlePause, callout, cameras, handleCalloutSource]);
+
+  const handleCalloutInset = useCallback((point: Point) => {
+    setCallout(prev => prev ? { ...prev, inset: point } : null);
+  }, []);
 
   const handleExportVideo = useCallback(() => {
     handlePause();
@@ -523,6 +560,10 @@ export default function DashcamViewer() {
                   currentFrame={currentFrame}
                   frontMetadata={currentMetadata}
                   isPlaying={isPlaying}
+                  callout={callout}
+                  editingCallout={editingCallout}
+                  onCalloutSource={handleCalloutSource}
+                  onCalloutInset={handleCalloutInset}
                 />
               </div>
 
@@ -534,6 +575,16 @@ export default function DashcamViewer() {
                 />
               </div>
             </div>
+
+            <ZoomCalloutControls
+              callout={callout}
+              editing={editingCallout}
+              currentFrame={currentFrame}
+              totalFrames={totalFrames}
+              availableCameras={cameras.filter(c => c.isActive).map(c => c.angle)}
+              onEditingChange={handleCalloutEditing}
+              onChange={setCallout}
+            />
 
             <PlaybackControls
               isPlaying={isPlaying}
@@ -568,6 +619,7 @@ export default function DashcamViewer() {
         cameras={cameras}
         frameDurations={frameDurationsRef.current}
         primaryFilename={primaryFilename}
+        callout={callout}
       />
     </div>
   );
