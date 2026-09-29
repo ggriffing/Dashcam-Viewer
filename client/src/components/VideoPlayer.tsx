@@ -3,7 +3,7 @@ import type { CameraAngle, VideoFrame as DashcamVideoFrame, VideoConfig, SeiMeta
 import { buildFrameStartUs, forwardDecodeStart, frameIndexAtTimestampUs } from "@/lib/dashcam/timeline";
 import { FrontCameraOverlay } from "./FrontCameraOverlay";
 import {
-  drawZoomCalloutAtFrame, insetCenter, insetRadius, pointerToVideo,
+  drawZoomCalloutAtTime, insetCenter, insetRadius, pointerToVideo,
   type Point, type ZoomCallout,
 } from "@/lib/dashcam/zoomCallout";
 
@@ -12,6 +12,7 @@ interface VideoPlayerProps {
   frames: DashcamVideoFrame[];
   config: VideoConfig | null;
   currentFrame: number;
+  timelineDurations: number[];
   isActive: boolean;
   overlayMetadata?: SeiMetadataRaw | null;
   isPlaying?: boolean;
@@ -35,7 +36,7 @@ const ANGLE_LABELS: Record<CameraAngle, string> = {
 
 export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
   function VideoPlayer({
-    angle, frames, config, currentFrame, isActive, overlayMetadata, isPlaying = false,
+    angle, frames, config, currentFrame, timelineDurations, isActive, overlayMetadata, isPlaying = false,
     callout, editingCallout = false, onCalloutSource, onCalloutInset,
   }, ref) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -61,6 +62,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     const lastPaintedFrameRef = useRef<number>(-1);
     const visibleFrameRef = useRef<number>(-1);
     const frameStartUsRef = useRef<number[]>([]);
+    const timelineStartUsRef = useRef<number[]>([]);
     const redrawRef = useRef<() => void>(() => {});
 
     const redrawCallout = useCallback(() => {
@@ -71,10 +73,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       if (!ctx) return;
       ctx.clearRect(0, 0, overlay.width, overlay.height);
       if (callout?.camera === angle && visibleFrameRef.current >= 0 && visibleFrameRef.current < frames.length) {
-        drawZoomCalloutAtFrame(
+        drawZoomCalloutAtTime(
           ctx, source, source.width, source.height,
           { x: 0, y: 0, width: overlay.width, height: overlay.height }, callout,
-          visibleFrameRef.current,
+          (timelineStartUsRef.current[visibleFrameRef.current] ?? 0) / 1000,
         );
       }
     }, [angle, callout, frames.length]);
@@ -328,6 +330,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     // then disappear when it ran after a successful paint.
     useEffect(() => {
       frameStartUsRef.current = buildFrameStartUs(config?.durations ?? [], frames.length);
+      timelineStartUsRef.current = buildFrameStartUs(timelineDurations, frames.length);
       if (config && canvasRef.current) {
         canvasRef.current.width = config.width;
         canvasRef.current.height = config.height;
@@ -343,7 +346,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       if (isActive && frames.length > 0) {
         void renderFrameRef.current(currentFrameRef.current);
       }
-    }, [frames, config, isActive, destroyDecoder]);
+    }, [frames, config, timelineDurations, isActive, destroyDecoder]);
 
     // Final safety net on unmount.
     useEffect(() => {

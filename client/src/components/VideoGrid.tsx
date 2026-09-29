@@ -13,6 +13,7 @@ interface CameraData {
 interface VideoGridProps {
   cameras: CameraData[];
   currentFrame: number;
+  timelineDurations: number[];
   frontMetadata?: SeiMetadataRaw | null;
   isPlaying?: boolean;
   callout: ZoomCallout | null;
@@ -86,6 +87,7 @@ function useContainerSize() {
 function CameraCell({
   camera,
   currentFrame,
+  timelineDurations,
   overlayMetadata,
   playerRef,
   isPlaying,
@@ -96,6 +98,7 @@ function CameraCell({
 }: {
   camera: CameraData;
   currentFrame: number;
+  timelineDurations: number[];
   overlayMetadata?: SeiMetadataRaw | null;
   playerRef: (handle: VideoPlayerHandle | null) => void;
   isPlaying?: boolean;
@@ -122,6 +125,7 @@ function CameraCell({
           frames={camera.frames}
           config={camera.config}
           currentFrame={currentFrame}
+          timelineDurations={timelineDurations}
           isActive={camera.isActive}
           overlayMetadata={overlayMetadata}
           isPlaying={isPlaying}
@@ -137,7 +141,7 @@ function CameraCell({
 
 export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
   function VideoGrid({
-    cameras, currentFrame, frontMetadata, isPlaying,
+    cameras, currentFrame, timelineDurations, frontMetadata, isPlaying,
     callout, editingCallout, onCalloutSource, onCalloutInset,
   }, ref) {
     const playerRefs = useRef<Map<CameraAngle, VideoPlayerHandle>>(new Map());
@@ -209,6 +213,7 @@ export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
               key={frontCamera.angle}
               camera={frontCamera}
               currentFrame={currentFrame}
+              timelineDurations={timelineDurations}
               overlayMetadata={frontMetadata}
               playerRef={setPlayerRef(frontCamera.angle)}
               isPlaying={isPlaying}
@@ -237,6 +242,7 @@ export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
             key={camera.angle}
             camera={camera}
             currentFrame={currentFrame}
+            timelineDurations={timelineDurations}
             overlayMetadata={camera.angle === "front" ? frontMetadata : undefined}
             playerRef={setPlayerRef(camera.angle)}
             isPlaying={isPlaying}
@@ -255,6 +261,7 @@ export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
               camera={rearCamera}
               currentFrame={currentFrame}
               playerRef={setPlayerRef("rear")}
+              timelineDurations={timelineDurations}
               callout={callout}
               editingCallout={editingCallout}
               onCalloutSource={onCalloutSource}
@@ -269,6 +276,7 @@ export const VideoGrid = forwardRef<VideoGridHandle, VideoGridProps>(
             camera={rearCamera}
             currentFrame={currentFrame}
             playerRef={setPlayerRef("rear")}
+            timelineDurations={timelineDurations}
             callout={callout}
             editingCallout={editingCallout}
             onCalloutSource={onCalloutSource}

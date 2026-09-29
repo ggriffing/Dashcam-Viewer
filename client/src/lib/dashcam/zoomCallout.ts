@@ -10,19 +10,28 @@ export interface ZoomCallout {
   source: Point;
   inset: Point;
   magnification: number;
-  startFrame: number;
-  endFrame: number;
+  startTimeMs: number;
+  holdDurationMs: number;
 }
 
 export const DEFAULT_INSET: Point = { x: 0.77, y: 0.28 };
 export const INSET_RADIUS_FRACTION = 0.19;
+export const DEFAULT_HOLD_DURATION_MS = 5000;
+export const FADE_OUT_DURATION_MS = 500;
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-export function calloutVisible(callout: ZoomCallout, frame: number): boolean {
-  return frame >= callout.startFrame && frame <= callout.endFrame;
+export function calloutOpacity(callout: ZoomCallout, mediaTimeMs: number): number {
+  const elapsed = mediaTimeMs - callout.startTimeMs;
+  if (elapsed < 0 || !Number.isFinite(elapsed)) return 0;
+  if (elapsed <= callout.holdDurationMs) return 1;
+  return clamp(1 - (elapsed - callout.holdDurationMs) / FADE_OUT_DURATION_MS, 0, 1);
+}
+
+export function calloutVisible(callout: ZoomCallout, mediaTimeMs: number): boolean {
+  return calloutOpacity(callout, mediaTimeMs) > 0;
 }
 
 export function insetRadius(width: number, height: number): number {
@@ -134,16 +143,22 @@ export function drawZoomCallout(
   ctx.restore();
 }
 
-export function drawZoomCalloutAtFrame(
+export function drawZoomCalloutAtTime(
   ctx: CanvasRenderingContext2D,
   sourceImage: CanvasImageSource,
   sourceWidth: number,
   sourceHeight: number,
   tile: { x: number; y: number; width: number; height: number },
   callout: ZoomCallout,
-  frame: number,
+  mediaTimeMs: number,
 ): void {
-  if (calloutVisible(callout, frame)) {
+  const opacity = calloutOpacity(callout, mediaTimeMs);
+  if (opacity <= 0) return;
+  ctx.save();
+  ctx.globalAlpha *= opacity;
+  try {
     drawZoomCallout(ctx, sourceImage, sourceWidth, sourceHeight, tile, callout);
+  } finally {
+    ctx.restore();
   }
 }

@@ -2,24 +2,28 @@ import { useState } from "react";
 import { Focus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CameraAngle } from "@/lib/dashcam/types";
-import type { ZoomCallout } from "@/lib/dashcam/zoomCallout";
+import { clamp, type ZoomCallout } from "@/lib/dashcam/zoomCallout";
 
 interface Props {
   callout: ZoomCallout | null;
   editing: boolean;
   currentFrame: number;
-  totalFrames: number;
+  currentTimeMs: number;
   availableCameras: CameraAngle[];
   onEditingChange: (editing: boolean) => void;
   onChange: (callout: ZoomCallout | null) => void;
 }
 
 export function ZoomCalloutControls({
-  callout, editing, currentFrame, totalFrames, availableCameras, onEditingChange, onChange,
+  callout, editing, currentTimeMs, availableCameras, onEditingChange, onChange,
 }: Props) {
   const [showPosition, setShowPosition] = useState(false);
   const update = (change: Partial<ZoomCallout>) => {
     if (callout) onChange({ ...callout, ...change });
+  };
+  const formatTime = (ms: number) => {
+    const seconds = ms / 1000;
+    return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(1).padStart(4, "0")}`;
   };
 
   return (
@@ -74,25 +78,30 @@ export function ZoomCalloutControls({
             </Button>
             <Button
               type="button" size="sm" variant="outline"
-              onClick={() => update({
-                startFrame: currentFrame,
-                endFrame: Math.max(callout.endFrame, currentFrame),
-              })}
+              onClick={() => update({ startTimeMs: currentTimeMs })}
             >
-              Start here ({callout.startFrame + 1})
+              Start at playhead
             </Button>
-            <Button
-              type="button" size="sm" variant="outline"
-              onClick={() => update({
-                startFrame: Math.min(callout.startFrame, currentFrame),
-                endFrame: currentFrame,
-              })}
-            >
-              End here ({callout.endFrame + 1})
-            </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => update({ startFrame: 0, endFrame: Math.max(0, totalFrames - 1) })}>
-              Full clip
-            </Button>
+            <span className="font-mono text-white/65" data-testid="zoom-callout-start">
+              Starts {formatTime(callout.startTimeMs)}
+            </span>
+            <label className="flex items-center gap-2">
+              Hold for
+              <input
+                type="number" min="0.1" max="600" step="0.1"
+                value={callout.holdDurationMs / 1000}
+                onChange={e => {
+                  const value = Number(e.target.value);
+                  if (e.target.value !== "" && Number.isFinite(value)) {
+                    update({ holdDurationMs: Math.round(clamp(value, 0.1, 600) * 1000) });
+                  }
+                }}
+                className="w-16 rounded border border-white/25 bg-[#181818] px-2 py-1 text-white"
+                aria-label="Zoom callout hold duration in seconds"
+                data-testid="zoom-callout-duration"
+              />
+              seconds, then fade out over 0.5s
+            </label>
             <Button type="button" size="sm" variant="ghost" onClick={() => { onChange(null); onEditingChange(false); }}>
               <X className="mr-1 h-3.5 w-3.5" /> Remove
             </Button>

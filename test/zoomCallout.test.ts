@@ -1,17 +1,18 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  calloutGeometry, calloutVisible, drawZoomCalloutAtFrame, insetCenter,
+  calloutGeometry, calloutOpacity, calloutVisible, drawZoomCalloutAtTime, insetCenter,
   pointerToVideo, type ZoomCallout,
 } from "../client/src/lib/dashcam/zoomCallout";
+import { buildFrameStartUs } from "../client/src/lib/dashcam/timeline";
 
 const callout: ZoomCallout = {
   camera: "front",
   source: { x: 0.98, y: 0.03 },
   inset: { x: 0.96, y: 0.04 },
   magnification: 3,
-  startFrame: 10,
-  endFrame: 20,
+  startTimeMs: 1000,
+  holdDurationMs: 5000,
 };
 
 describe("video zoom callout", () => {
@@ -35,40 +36,65 @@ describe("video zoom callout", () => {
     });
   });
 
-  it("shows the callout only inside its inclusive selected range", () => {
-    assert.equal(calloutVisible(callout, 9), false);
-    assert.equal(calloutVisible(callout, 10), true);
-    assert.equal(calloutVisible(callout, 20), true);
-    assert.equal(calloutVisible(callout, 21), false);
+  it("starts at the chosen media time, holds for five seconds, then fades in half a second", () => {
+    assert.equal(calloutOpacity(callout, 999), 0);
+    assert.equal(calloutOpacity(callout, 1000), 1);
+    assert.equal(calloutOpacity(callout, 6000), 1);
+    assert.equal(calloutOpacity(callout, 6250), 0.5);
+    assert.equal(calloutOpacity(callout, 6500), 0);
+    assert.equal(calloutVisible(callout, 6499), true);
+    assert.equal(calloutVisible(callout, 6500), false);
+    assert.equal(calloutOpacity({ ...callout, holdDurationMs: 1500 }, 2750), 0.5);
   });
 
-  it("draws from the original frame in preview and scaled export layouts", () => {
-    const draws: unknown[][] = [];
+  it("uses variable frame durations, not frame counts or wall-clock time", () => {
+    const startUs = buildFrameStartUs([1000, 2000, 3000, 250, 250, 500, 500, 500], 9);
+    const mediaMs = (index: number) => startUs[index] / 1000;
+    assert.equal(mediaMs(1), 1000);
+    assert.equal(calloutOpacity(callout, mediaMs(0)), 0);
+    assert.equal(calloutOpacity(callout, mediaMs(1)), 1);
+    assert.equal(calloutOpacity(callout, mediaMs(3)), 1);
+    assert.equal(calloutOpacity(callout, mediaMs(4)), 0.5);
+    assert.equal(calloutOpacity(callout, mediaMs(5)), 0);
+    assert.equal(calloutOpacity(callout, mediaMs(1)), 1, "seeking back restores the callout");
+  });
+
+  it("draws from the original frame at equal opacity in preview and scaled export layouts", () => {
+    const draws: { args: unknown[]; alpha: number }[] = [];
+    const strokes: number[] = [];
     const source = { frame: "uncomposited-camera-frame" };
+    const stack: number[] = [];
     const ctx = {
-      save() {}, restore() {}, beginPath() {}, rect() {}, clip() {},
-      arc() {}, stroke() {}, moveTo() {}, lineTo() {},
-      drawImage(...args: unknown[]) { draws.push(args); },
+      globalAlpha: 1,
+      save() { stack.push(this.globalAlpha); },
+      restore() { this.globalAlpha = stack.pop()!; },
+      beginPath() {}, rect() {}, clip() {},
+      arc() {}, stroke() { strokes.push(this.globalAlpha); }, moveTo() {}, lineTo() {},
+      drawImage(...args: unknown[]) { draws.push({ args, alpha: this.globalAlpha }); },
     } as unknown as CanvasRenderingContext2D;
     const previewTile = { x: 0, y: 0, width: 1920, height: 1080 };
     const exportTile = { x: 640, y: 0, width: 640, height: 360 };
-    // Playback advances, seeks outside the range, then seeks back into it.
-    for (const frame of [9, 10, 21, 15]) {
-      drawZoomCalloutAtFrame(ctx, source as CanvasImageSource, 1920, 1080, previewTile, callout, frame);
+    // Playback advances past the fade, then seeks back into it.
+    for (const mediaTimeMs of [999, 1000, 6500, 6250]) {
+      drawZoomCalloutAtTime(ctx, source as CanvasImageSource, 1920, 1080, previewTile, callout, mediaTimeMs);
     }
     assert.equal(draws.length, 2, "only active frames draw, including after a backward seek");
+    assert.deepEqual(draws.map(draw => draw.alpha), [1, 0.5]);
+    assert.ok(strokes.slice(-2).every(alpha => alpha === 0.5), "the source ring and inset border fade too");
+    assert.equal(ctx.globalAlpha, 1, "subsequent export overlays and frames retain full opacity");
     draws.splice(0, 2);
-    drawZoomCalloutAtFrame(ctx, source as CanvasImageSource, 1920, 1080, previewTile, callout, 15);
-    drawZoomCalloutAtFrame(ctx, source as CanvasImageSource, 1920, 1080, exportTile, callout, 15);
-    drawZoomCalloutAtFrame(ctx, source as CanvasImageSource, 1920, 1080, exportTile, callout, 21);
+    drawZoomCalloutAtTime(ctx, source as CanvasImageSource, 1920, 1080, previewTile, callout, 6250);
+    drawZoomCalloutAtTime(ctx, source as CanvasImageSource, 1920, 1080, exportTile, callout, 6250);
+    drawZoomCalloutAtTime(ctx, source as CanvasImageSource, 1920, 1080, exportTile, callout, 6500);
     assert.equal(draws.length, 2);
-    assert.equal(draws[0][0], source);
-    assert.equal(draws[1][0], source);
-    (draws[0].slice(1, 5) as number[]).forEach((value, index) =>
-      assert.ok(Math.abs(value - (draws[1][index + 1] as number)) < 0.000001),
+    assert.equal(draws[0].args[0], source);
+    assert.equal(draws[1].args[0], source);
+    assert.deepEqual(draws.map(draw => draw.alpha), [0.5, 0.5]);
+    (draws[0].args.slice(1, 5) as number[]).forEach((value, index) =>
+      assert.ok(Math.abs(value - (draws[1].args[index + 1] as number)) < 0.000001),
     );
     const g = calloutGeometry(callout, 1920, 1080, exportTile)!;
-    const actual = draws[1].slice(5) as number[];
+    const actual = draws[1].args.slice(5) as number[];
     [g.cx - g.radius, g.cy - g.radius, 2 * g.radius, 2 * g.radius]
       .forEach((value, index) => assert.ok(Math.abs(actual[index] - value) < 0.000001));
   });

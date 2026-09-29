@@ -18,7 +18,7 @@ import type { CameraAngle, VideoFrame as DashcamVideoFrame, VideoConfig, SeiMeta
 import { fetchStaticMapImage, latLngToMapPixel, type StaticMapInfo } from "@/lib/dashcam/staticMapOverlay";
 import { getDisplayedAccelFraction } from "@/lib/dashcam/telemetry";
 import { frameDurationMs, timeMsAtFrame, timestampUsAtFrame } from "@/lib/dashcam/timeline";
-import { calloutVisible, drawZoomCalloutAtFrame, type ZoomCallout } from "@/lib/dashcam/zoomCallout";
+import { calloutVisible, drawZoomCalloutAtTime, type ZoomCallout } from "@/lib/dashcam/zoomCallout";
 
 const TESLA_MARKER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 36" width="28" height="36">
   <path d="M14 0C6.268 0 0 6.268 0 14c0 9.333 14 22 14 22S28 23.333 28 14C28 6.268 21.732 0 14 0z" fill="#E82127"/>
@@ -442,7 +442,7 @@ export function VideoExportDialog({
               dy = pos.row * scaledSourceHeight;
             }
             ctx.drawImage(decodedFrame, dx, dy, scaledSourceWidth, scaledSourceHeight);
-            if (callout && includeCallout && callout.camera === camera.angle && calloutVisible(callout, i)) {
+            if (callout && includeCallout && callout.camera === camera.angle && calloutVisible(callout, timestamp)) {
               calloutFrame = decodedFrame;
               calloutTile = { x: dx, y: dy, width: scaledSourceWidth, height: scaledSourceHeight };
             } else {
@@ -467,9 +467,9 @@ export function VideoExportDialog({
         // Sample the original decoded frame, not the composited output.
         if (callout && calloutFrame && calloutTile) {
           try {
-            drawZoomCalloutAtFrame(
+            drawZoomCalloutAtTime(
               ctx, calloutFrame, calloutFrame.displayWidth, calloutFrame.displayHeight,
-              calloutTile, callout, i,
+              calloutTile, callout, timestamp,
             );
           } finally {
             calloutFrame.close();

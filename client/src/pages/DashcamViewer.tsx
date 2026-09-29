@@ -12,7 +12,7 @@ import { useAuth } from "@/lib/auth";
 import type { CameraAngle, VideoFrame, VideoConfig, SeiMetadataRaw, FieldInfo } from "@/lib/dashcam/types";
 import { detectCameraFromFilename, isPlayableDashcamMp4 } from "@/lib/dashcam/teslaDriveTraversal";
 import { catchUpFrameIndex, frameDurationMs, timeMsAtFrame, totalDurationMs } from "@/lib/dashcam/timeline";
-import { DEFAULT_INSET, type Point, type ZoomCallout } from "@/lib/dashcam/zoomCallout";
+import { DEFAULT_HOLD_DURATION_MS, DEFAULT_INSET, type Point, type ZoomCallout } from "@/lib/dashcam/zoomCallout";
 import {
   TESLA_ENCRYPTED_HEADER_BYTES,
   formatCameraLoadError,
@@ -488,10 +488,10 @@ export default function DashcamViewer() {
       source: point,
       inset: prev?.inset ?? DEFAULT_INSET,
       magnification: prev?.magnification ?? 2.5,
-      startFrame: prev?.startFrame ?? 0,
-      endFrame: prev?.endFrame ?? Math.max(0, totalFrames - 1),
+      startTimeMs: prev?.startTimeMs ?? timeMsAtFrame(currentFrame, frameDurationsRef.current),
+      holdDurationMs: prev?.holdDurationMs ?? DEFAULT_HOLD_DURATION_MS,
     }));
-  }, [totalFrames]);
+  }, [currentFrame]);
 
   const handleCalloutEditing = useCallback((editing: boolean) => {
     if (editing) handlePause();
@@ -558,6 +558,7 @@ export default function DashcamViewer() {
                   ref={videoGridRef}
                   cameras={cameras}
                   currentFrame={currentFrame}
+                  timelineDurations={frameDurationsRef.current}
                   frontMetadata={currentMetadata}
                   isPlaying={isPlaying}
                   callout={callout}
@@ -580,7 +581,7 @@ export default function DashcamViewer() {
               callout={callout}
               editing={editingCallout}
               currentFrame={currentFrame}
-              totalFrames={totalFrames}
+              currentTimeMs={timeMsAtFrame(currentFrame, frameDurationsRef.current)}
               availableCameras={cameras.filter(c => c.isActive).map(c => c.angle)}
               onEditingChange={handleCalloutEditing}
               onChange={setCallout}
